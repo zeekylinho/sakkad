@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- connect-src : seuls le wasm et le modèle sont téléchargés. Bloque aussi les statistiques que MediaPipe envoie à Google. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://cdn.jsdelivr.net https://storage.googleapis.com; media-src blob: mediastream:; img-src data:; worker-src blob:">
+<title>Sakkad, test de faisabilité</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+  :root { --nuit: #0b1c14; --foret: #17382a; --mousse: #3f7355; --ecru: #f0e8d8; --orange: #ff7b35; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { background: var(--nuit); color: var(--ecru); font: 16px/1.55 "IBM Plex Mono", ui-monospace, Consolas, monospace; overflow: hidden; }
+  h1, h2, .gros { font-family: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif; font-weight: 800; line-height: 1; text-transform: uppercase; }
+
+  #oeil { position: fixed; inset: 0; display: grid; place-items: center; font: 12px/14px "IBM Plex Mono", ui-monospace, Consolas, monospace; white-space: pre; color: var(--mousse); pointer-events: none; user-select: none; }
+  .ecran { position: fixed; inset: 0; overflow: auto; padding: clamp(20px, 4vw, 56px); display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
+  .bas { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 28px; }
+  .panneau { background: var(--nuit); padding: 20px 24px; max-width: 34rem; }
+  h1 { font-size: clamp(88px, 21vw, 330px); line-height: .86; margin-left: -.03em; }
+  h2 { font-size: clamp(40px, 5vw, 76px); margin-bottom: 14px; }
+  p + p { margin-top: 10px; }
+
+  button { font: 600 16px/1 "IBM Plex Mono", ui-monospace, Consolas, monospace; color: var(--nuit); background: var(--orange); border: 0; padding: 18px 24px; cursor: pointer; }
+  button:hover { background: var(--ecru); }
+  button.second { background: none; color: var(--ecru); box-shadow: inset 0 0 0 2px var(--mousse); }
+  button.second:hover { box-shadow: inset 0 0 0 2px var(--ecru); }
+  button:disabled { background: var(--foret); color: var(--ecru); cursor: default; }
+  :focus-visible { outline: 3px solid var(--ecru); outline-offset: 3px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+  label { display: block; margin-top: 18px; }
+  input { width: 5.5em; font: inherit; color: var(--ecru); background: var(--foret); border: 0; border-bottom: 2px solid var(--mousse); padding: 8px 10px; margin-left: 8px; }
+  #erreur { color: var(--orange); font-weight: 600; margin-top: 16px; }
+  video { display: block; width: min(420px, 80vw); aspect-ratio: 4 / 3; object-fit: cover; transform: scaleX(-1); background: var(--foret); }
+  #etat::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 10px; background: var(--orange); }
+  #etat.ok::before { background: #8fd6a4; }
+
+  #mesure { position: fixed; inset: 0; background: var(--nuit); cursor: none; }
+  #consigne { position: absolute; left: 50%; top: 32%; transform: translate(-50%, -50%); text-align: center; width: min(90vw, 40rem); }
+  #cible { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; }
+  #cible::before { content: ""; position: absolute; inset: 0; border: 3px solid var(--orange); border-radius: 50%; animation: serre 1.6s linear both; }
+  #cible::after { content: ""; position: absolute; left: 27px; top: 27px; width: 10px; height: 10px; border-radius: 50%; background: var(--ecru); }
+  @keyframes serre { to { transform: scale(.3); } }
+
+  #resultat .grille { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.5fr); gap: clamp(24px, 4vw, 64px); align-items: center; flex: 1; }
+  .gros { font-size: clamp(110px, 19vw, 280px); color: var(--orange); line-height: 1.25; }
+  #carte { width: 100%; background: var(--foret); display: block; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; margin-top: 18px; }
+  dd { font-weight: 600; }
+  .legende { margin-top: 10px; font-size: 14px; }
+  @media (max-width: 820px) { #resultat .grille { grid-template-columns: 1fr; } }
+
+  #point { position: fixed; left: 0; top: 0; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 4px solid var(--orange); border-radius: 50%; pointer-events: none; }
+  #direct .bas { margin-top: auto; }
+</style>
+</head>
+<body>
+
+<div id="oeil" aria-hidden="true"></div>
+
+<main id="accueil" class="ecran">
+  <h1>Sakkad</h1>
+  <div class="bas">
+    <div class="panneau">
+      <h2>Ta webcam sait où tu regardes ?</h2>
+      <p>9 points pour calibrer, 18 pour vérifier. Compte une minute.</p>
+      <p>Les images restent dans ton navigateur.</p>
+      <div class="actions"><button id="activer">Activer la webcam</button></div>
+      <p id="erreur" role="alert" hidden></p>
+    </div>
+  </div>
+</main>
+
+<main id="placement" class="ecran" hidden>
+  <h2>Installe-toi</h2>
+  <div class="bas">
+    <div class="panneau">
+      <video id="video" muted playsinline></video>
+      <p id="etat" role="status" style="margin-top:14px">Je cherche ton visage</p>
+    </div>
+    <div class="panneau">
+      <p>Assieds-toi à environ 60 cm, lumière de face, webcam centrée au-dessus de l'écran.</p>
+      <p>Fixe le centre de chaque cible et bouge la tête le moins possible.</p>
+      <label>Diagonale de l'écran, en pouces <input id="diagonale" type="number" min="7" max="100" step="0.1" value="24"></label>
+      <div class="actions"><button id="lancer" disabled>Lancer le test</button></div>
+    </div>
+  </div>
+</main>
+
+<main id="mesure" hidden>
+  <p id="consigne" role="status"></p>
+  <div id="cible" hidden></div>
+</main>
+
+<main id="resultat" class="ecran" hidden>
+  <div class="grille">
+    <div>
+      <div class="gros" id="score"></div>
+      <h2 id="verdict"></h2>
+      <p id="conseil"></p>
+      <dl>
+        <dt>Erreur médiane</dt><dd id="erreurMediane"></dd>
+        <dt>Pire cible</dt><dd id="erreurMax"></dd>
+        <dt>Images par seconde</dt><dd id="cadence"></dd>
+      </dl>
+      <div class="actions">
+        <button id="voirDirect">Voir mon regard en direct</button>
+        <button id="refaire" class="second">Refaire le test</button>
+      </div>
+    </div>
+    <div>
+      <svg id="carte" role="img" aria-label="Cibles et estimations du regard sur l'écran"></svg>
+      <p class="legende">Cercle : la cible. Point orange : là où Sakkad t'a vu regarder.</p>
+    </div>
+  </div>
+</main>
+
+<main id="direct" class="ecran" hidden>
+  <div class="bas"><button id="quitter" class="second">Revenir au résultat</button></div>
+  <div id="point"></div>
+</main>
+
+<script type="module">
+const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0";
+const MODELE = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const ATTENTE_MS = 700;      // le temps que l'œil arrive sur la cible
+const MESURE_MS = 900;
+const MIN_IMAGES = 5;        // en dessous, la cible est rejouée
+const SEUIL_REUSSITE = 0.8;
+
+const $ = id => document.getElementById(id);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const mediane = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const ecrans = ["accueil", "placement", "mesure", "resultat", "direct"];
+function montrer(nom) {
+  for (const e of ecrans) $(e).hidden = e !== nom;
+  $("oeil").hidden = nom !== "accueil" && nom !== "direct";
+}
+
+/* ---------- Du visage aux variables ---------- */
+
+// Position de l'iris dans l'œil, en largeurs d'œil, donc indépendante de la distance.
+function oeil(p, coinG, coinD, haut, bas, iris) {
+  const a = p(coinG), b = p(coinD), i = p(iris), h = p(haut), l = p(bas);
+  const larg = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / larg, uy = (b.y - a.y) / larg;
+  const dx = i.x - (a.x + b.x) / 2, dy = i.y - (a.y + b.y) / 2;
+  return [(dx * ux + dy * uy) / larg, (dy * ux - dx * uy) / larg, Math.hypot(h.x - l.x, h.y - l.y) / larg];
+}
+const REGARD = ["eyeLookUpLeft", "eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft", "eyeLookUpRight", "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight"];
+
+// Renvoie null si le visage est absent ou les yeux fermés.
+function variables(res, larg, haut) {
+  const lm = res.faceLandmarks[0];
+  if (!lm) return null;
+  const formes = Object.fromEntries(res.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
+  if (formes.eyeBlinkLeft > 0.65 && formes.eyeBlinkRight > 0.65) return null;
+  const p = i => ({ x: lm[i].x * larg, y: lm[i].y * haut });
+  const m = res.facialTransformationMatrixes[0].data;
+  // Chaque groupe est divisé par une amplitude typique : une variable qui ne bouge pas ne doit pas être gonflée.
+  return [
+    ...oeil(p, 33, 133, 159, 145, 468).map(v => v / 0.1),
+    ...oeil(p, 362, 263, 386, 374, 473).map(v => v / 0.1),
+    ...REGARD.map(n => formes[n] / 0.5),
+    m[8] / 0.3, m[9] / 0.3, m[1] / 0.3,          // orientation de la tête
+    m[12] / 15, m[13] / 15, m[14] / 15           // position de la tête, en cm
+  ];
+}
+
+/* ---------- Régression ridge ---------- */
+
+function resoudre(A, B) { // Gauss avec pivot, A est modifiée
+  const n = A.length;
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let l = c + 1; l < n; l++) if (Math.abs(A[l][c]) > Math.abs(A[piv][c])) piv = l;
+    [A[c], A[piv]] = [A[piv], A[c]]; [B[c], B[piv]] = [B[piv], B[c]];
+    for (let l = 0; l < n; l++) {
+      if (l === c) continue;
+      const k = A[l][c] / A[c][c];
+      for (let j = c; j < n; j++) A[l][j] -= k * A[c][j];
+      for (let j = 0; j < 2; j++) B[l][j] -= k * B[c][j];
+    }
+  }
+  return B.map((l, i) => l.map(v => v / A[i][i]));
+}
+
+function ajuster(ech, lambda) { // ech : [{ f: variables, y: [x, y], g: numéro du point }]
+  const n = ech.length, d = ech[0].f.length;
+  const moy = (lire, k) => Array.from({ length: k }, (_, j) => ech.reduce((s, e) => s + lire(e)[j], 0) / n);
+  const mf = moy(e => e.f, d), my = moy(e => e.y, 2);
+  const A = Array.from({ length: d }, (_, i) => Array.from({ length: d }, (_, j) => i === j ? lambda : 0));
+  const B = Array.from({ length: d }, () => [0, 0]);
+  for (const e of ech) for (let i = 0; i < d; i++) {
+    const v = (e.f[i] - mf[i]) / n;
+    for (let j = 0; j < d; j++) A[i][j] += v * (e.f[j] - mf[j]);
+    for (let j = 0; j < 2; j++) B[i][j] += v * (e.y[j] - my[j]);
+  }
+  const W = resoudre(A, B);
+  return f => [0, 1].map(j => my[j] + f.reduce((s, v, i) => s + (v - mf[i]) * W[i][j], 0));
+}
+
+// Lambda choisi en cachant un point de calibration à la fois.
+function calibrer(ech) {
+  let mieux = { err: Infinity };
+  for (const lambda of [1e-4, 1e-3, 1e-2, 1e-1, 1]) {
+    const errs = [];
+    for (const g of new Set(ech.map(e => e.g))) {
+      const predire = ajuster(ech.filter(e => e.g !== g), lambda);
+      for (const e of ech) if (e.g === g) { const q = predire(e.f); errs.push(Math.hypot(q[0] - e.y[0], q[1] - e.y[1])); }
+    }
+    const err = mediane(errs);
+    if (err < mieux.err) mieux = { err, lambda };
+  }
+  return ajuster(ech, mieux.lambda);
+}
+
+/* ---------- Webcam ---------- */
+
+const video = $("video");
+let detecteur, surImage = null, derniereImage = -1, images = [];
+
+async function activer() {
+  const b = $("activer");
+  b.disabled = true; b.textContent = "Chargement du modèle"; $("erreur").hidden = true;
+  let flux;
+  try {
+    if (!navigator.mediaDevices) throw new Error("webcam");
+    flux = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: "user" } });
+    video.srcObject = flux;
+    await video.play();
+    const { FaceLandmarker, FilesetResolver } = await import(MEDIAPIPE + "/vision_bundle.mjs");
+    const fichiers = await FilesetResolver.forVisionTasks(MEDIAPIPE + "/wasm");
+    const options = delegate => ({ baseOptions: { modelAssetPath: MODELE, delegate }, runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+    detecteur = await FaceLandmarker.createFromOptions(fichiers, options("GPU")).catch(() => FaceLandmarker.createFromOptions(fichiers, options("CPU")));
+  } catch (e) {
+    flux?.getTracks().forEach(t => t.stop());
+    const refus = { NotAllowedError: "L'accès à la webcam est refusé. Autorise-la dans la barre d'adresse, puis réessaie.", NotFoundError: "Aucune webcam trouvée. Branche-en une, puis réessaie.", NotReadableError: "La webcam est déjà utilisée par une autre application. Ferme-la, puis réessaie." };
+    accueilAvecErreur(refus[e.name] ?? (e.message === "webcam" ? "Ce navigateur bloque la webcam ici. Ouvre la page dans Chrome, en local ou en HTTPS." : "Le modèle n'a pas pu être chargé. Vérifie ta connexion, puis réessaie."));
+    console.error(e);
+    return;
+  }
+  flux.getVideoTracks()[0].onended = () => { annulation = "La webcam a été coupée. Réactive-la pour continuer."; accueilAvecErreur(annulation); };
+  montrer("placement");
+  surImage = f => {
+    $("etat").textContent = f ? "Visage détecté, tu peux lancer" : "Je ne vois pas tes yeux";
+    $("etat").classList.toggle("ok", !!f);
+    $("lancer").disabled = !f;
+  };
+  requestAnimationFrame(boucle);
+}
+
+function accueilAvecErreur(texte) {
+  surImage = null; detecteur?.close(); detecteur = null;
+  montrer("accueil");
+  $("activer").disabled = false; $("activer").textContent = "Activer la webcam";
+  $("erreur").textContent = texte; $("erreur").hidden = false;
+}
+
+function boucle(t) {
+  if (!detecteur) return;
+  if (video.currentTime !== derniereImage && video.videoWidth) {
+    derniereImage = video.currentTime;
+    images.push(t); if (images.length > 60) images.shift();
+    surImage?.(variables(detecteur.detectForVideo(video, t), video.videoWidth, video.videoHeight), t);
+  }
+  requestAnimationFrame(boucle);
+}
+
+/* ---------- Calibration puis test ---------- */
+
+let annulation = null, regard = null, taille = null;
+
+async function mesurer(x, y) {
+  const c = $("cible");
+  for (let essai = 0; essai < 3; essai++) {
+    c.hidden = true; void c.offsetWidth;          // relance l'animation
+    c.style.left = x + "px"; c.style.top = y + "px"; c.hidden = false;
+    await pause(ATTENTE_MS);
+    const recues = [];
+    surImage = f => { if (f) recues.push(f); };
+    await pause(MESURE_MS);
+    surImage = null;
+    if (annulation) throw new Error(annulation);
+    if (innerWidth !== taille.w || innerHeight !== taille.h) throw new Error("La fenêtre a changé de taille, la calibration n'est plus valable. Relance le test.");
+    if (recues.length >= MIN_IMAGES) { $("consigne").textContent = ""; return recues; }
+    $("consigne").textContent = "Je perds tes yeux. Regarde la cible, on la refait.";
+  }
+  throw new Error("Je n'arrive pas à suivre tes yeux. Ajoute de la lumière de face, puis relance.");
+}
+
+const melanger = v => { for (let i = v.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [v[i], v[j]] = [v[j], v[i]]; } return v; };
+const zone = (x, y) => [x / taille.w, y / taille.h].map(v => Math.min(2, Math.max(0, Math.floor(v * 3))));
+
+async function annoncer(texte) { $("cible").hidden = true; $("consigne").textContent = texte; await pause(2200); $("consigne").textContent = ""; }
+
+async function lancer() {
+  const diagonale = $("diagonale");
+  if (!diagonale.reportValidity() || !diagonale.value) { diagonale.focus(); return; }
+  annulation = null; surImage = null;
+  await document.documentElement.requestFullscreen?.().catch(() => {});
+  montrer("mesure");
+  try {
+    await pause(600); // le plein écran se stabilise
+    taille = { w: innerWidth, h: innerHeight };
+    await annoncer("Calibration. Fixe le centre de chaque cible.");
+    const points = melanger([0.06, 0.5, 0.94].flatMap(y => [0.06, 0.5, 0.94].map(x => [x * taille.w, y * taille.h])));
+    const ech = [];
+    for (const [g, y] of points.entries()) for (const f of await mesurer(...y)) ech.push({ f, y, g });
+    regard = calibrer(ech);
+
+    await annoncer("Maintenant, on vérifie. Même chose, 18 cibles.");
+    // Deux cibles par zone, à l'écart des bords de zone pour que la bonne réponse soit nette.
+    const cibles = melanger([0, 1, 2].flatMap(l => [0, 1, 2].flatMap(c => [0, 1].map(() => [c, l].map((k, i) => (k + 0.2 + Math.random() * 0.6) / 3 * [taille.w, taille.h][i])))));
+    const essais = [];
+    for (const cible of cibles) {
+      const vus = (await mesurer(...cible)).map(regard);
+      const vu = [mediane(vus.map(v => v[0])), mediane(vus.map(v => v[1]))];
+      essais.push({ cible, vu, err: Math.hypot(vu[0] - cible[0], vu[1] - cible[1]), ok: String(zone(...vu)) === String(zone(...cible)) });
+    }
+    afficher(essais, diagonale.value * 2.54 / Math.hypot(screen.width, screen.height));
+  } catch (e) {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    accueilAvecErreur(e.message);
+    video.srcObject.getTracks().forEach(t => t.stop());
+  }
+}
+
+function afficher(essais, cmParPx) {
+  const bons = essais.filter(e => e.ok).length, errs = essais.map(e => e.err);
+  const cm = px => (px * cmParPx).toFixed(1).replace(".", ",") + " cm";
+  $("score").textContent = `${bons}/${essais.length}`;
+  const reussi = bons / essais.length >= SEUIL_REUSSITE;
+  $("verdict").textContent = reussi ? "Ça passe" : "Pas encore";
+  $("conseil").textContent = reussi ? "Assez précis pour savoir quelle zone de l'écran tu regardes." : "Moins de 80 % de bonnes zones. Essaie avec plus de lumière de face et la tête plus stable.";
+  $("erreurMediane").textContent = cm(mediane(errs));
+  $("erreurMax").textContent = cm(Math.max(...errs));
+  $("cadence").textContent = Math.round((images.length - 1) * 1000 / (images.at(-1) - images[0]));
+
+  const { w, h } = taille, u = w / 100;
+  const borne = (v, max) => Math.min(max - u, Math.max(u, v)); // une estimation hors écran reste visible au bord
+  const lignes = [1, 2].map(k => `<path d="M${w * k / 3} 0V${h}M0 ${h * k / 3}H${w}" stroke="#3f7355" stroke-width="${u / 5}"/>`).join("");
+  $("carte").setAttribute("viewBox", `0 0 ${w} ${h}`);
+  $("carte").innerHTML = lignes + essais.map(({ cible: [x, y], vu }) => {
+    const vx = borne(vu[0], w), vy = borne(vu[1], h);
+    return `<path d="M${x} ${y}L${vx} ${vy}" stroke="#ff7b35" stroke-width="${u / 4}"/><circle cx="${x}" cy="${y}" r="${u * 1.1}" fill="#17382a" stroke="#f0e8d8" stroke-width="${u / 3}"/><circle cx="${vx}" cy="${vy}" r="${u * .8}" fill="#ff7b35"/>`;
+  }).join("");
+  montrer("resultat");
+}
+
+/* ---------- Regard en direct ---------- */
+
+// Filtre One Euro : lisse quand l'œil est posé, suit vite quand il saute.
+function unEuro(fmin = 0.8, beta = 0.004) {
+  let x, dx = 0, t0;
+  const alpha = (f, dt) => 1 / (1 + 1 / (2 * Math.PI * f * dt));
+  return (v, t) => {
+    if (x === undefined) { x = v; t0 = t; return x; }
+    const dt = Math.max(1e-3, (t - t0) / 1000); t0 = t;
+    dx += alpha(1, dt) * ((v - x) / dt - dx);
+    x += alpha(fmin + beta * Math.abs(dx), dt) * (v - x);
+    return x;
+  };
+}
+
+function voirDirect() {
+  const fx = unEuro(), fy = unEuro();
+  montrer("direct");
+  surImage = (f, t) => {
+    $("point").hidden = !f;
+    if (!f) return;
+    const [x, y] = regard(f), px = fx(x, t), py = fy(y, t);
+    $("point").style.transform = `translate(${px}px, ${py}px)`;
+    dessinerOeil(px / innerWidth, py / innerHeight);
+  };
+}
+
+// Hors du plein écran de la calibration, les positions seraient décalées.
+addEventListener("resize", () => {
+  if ($("direct").hidden && $("resultat").hidden) return dessinerOeil(0.5, 0.5);
+  const valable = innerWidth === taille.w && innerHeight === taille.h;
+  $("voirDirect").disabled = !valable;
+  $("voirDirect").textContent = valable ? "Voir mon regard en direct" : "Direct indisponible, taille modifiée";
+  if (!valable && !$("direct").hidden) { surImage = null; montrer("resultat"); }
+});
+
+/* ---------- L'œil ASCII ---------- */
+
+function dessinerOeil(rx, ry) {
+  const cols = Math.ceil(innerWidth / 7.2), rangs = Math.ceil(innerHeight / 14);
+  const demi = Math.min(innerWidth * 0.46, innerHeight * 0.95), borne = v => Math.min(1, Math.max(0, v)) - 0.5;
+  const cx = borne(rx) * demi * 0.8, cy = borne(ry) * demi * 0.34, R = demi * 0.36;
+  let s = "";
+  for (let r = 0; r < rangs; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = (c - cols / 2) * 7.2, y = (r - rangs / 2) * 14;
+      const paupiere = demi * 0.5 * (1 - (x / demi) ** 2), bord = paupiere - Math.abs(y);
+      const d = Math.hypot(x - cx, y - cy) / R, a = Math.atan2(y - cy, x - cx);
+      if (Math.abs(x) > demi || bord < 0) s += (c * 7 + r * 13) % 29 === 0 ? "." : " ";
+      else if (bord < 13) s += "#";
+      else if (d < 0.38) s += Math.hypot(x - cx + R * 0.14, y - cy + R * 0.16) < R * 0.1 ? "@" : " ";
+      else if (d < 1) s += d > 0.9 ? "%" : "|/-\\+*=:"[Math.floor((Math.sin(a * 23) + 1) * 2 + d * 4) % 8];
+      else s += (c + r * 3) % 9 === 0 ? "'" : " ";
+    }
+    s += "\n";
+  }
+  $("oeil").textContent = s;
+}
+addEventListener("pointermove", e => { if (!$("accueil").hidden) dessinerOeil(e.clientX / innerWidth, e.clientY / innerHeight); });
+dessinerOeil(0.5, 0.5);
+
+$("activer").onclick = activer;
+$("lancer").onclick = lancer;
+$("refaire").onclick = lancer;
+$("voirDirect").onclick = voirDirect;
+$("quitter").onclick = () => { surImage = null; montrer("resultat"); };
+</script>
+</body>
+</html>
