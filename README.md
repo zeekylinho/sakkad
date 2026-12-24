@@ -10,7 +10,7 @@ L'objectif est un **défi de regard** pour l'esport : tout le monde regarde le m
 
 - [x] Page de test et score de référence (régression ridge sur les repères du visage)
 - [ ] Mesures sur de vraies personnes, tête stable puis en mouvement
-- [ ] CNN entraîné sur l'image des yeux, comparé au score de référence
+- [ ] CNN entraîné sur l'image des yeux, comparé au score de référence ([code prêt](modele/), entraînement à lancer)
 - [ ] Défi de regard sur un clip
 
 La page n'a été vérifiée pour l'instant que sur un regard simulé, donc aucun chiffre de précision n'est annoncé ici.
