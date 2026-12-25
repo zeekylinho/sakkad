@@ -1,19 +1,27 @@
 # Sakkad
 
-Suivi du regard à la webcam, dans le navigateur. Open source.
+Naviguer sur Internet sans les mains, avec une simple webcam. Open source.
 
-L'objectif est un **défi de regard** pour l'esport : tout le monde regarde le même clip, puis chacun voit ce qu'il a raté.
+La tête déplace le curseur, le visage clique. L'objectif du projet est de **ne plus cliquer sans le vouloir** : un petit réseau de neurones, entraîné de zéro, doit séparer un geste voulu d'un visage qui parle, rit ou bâille.
+
+| Action | Geste |
+|---|---|
+| Bouger le curseur | Tourner la tête |
+| Clic gauche | Lever les sourcils |
+| Clic droit | Ouvrir la bouche une demi-seconde |
+| Défiler | Amener le curseur en haut ou en bas de l'écran |
+| Pause, reprise | Fermer les yeux une seconde |
 
 ## État du projet
 
-Étape actuelle : test de faisabilité. La page calibre le regard sur 9 points, puis le vérifie sur 18 cibles.
+- [x] Page de navigation, avec des gestes reconnus par de simples seuils (le score à battre)
+- [x] Outil pour enregistrer des gestes
+- [ ] Collecte auprès d'une quinzaine de volontaires
+- [ ] Modèle entraîné, comparé aux seuils sur des personnes jamais vues
+- [ ] Essais avec des personnes concernées
+- [ ] Extension de navigateur, pour tous les sites
 
-- [x] Page de test et score de référence (régression ridge sur les repères du visage)
-- [ ] Mesures sur de vraies personnes, tête stable puis en mouvement
-- [ ] CNN entraîné sur l'image des yeux, comparé au score de référence
-- [ ] Défi de regard sur un clip
-
-La page n'a été vérifiée pour l'instant que sur un regard simulé, donc aucun chiffre de précision n'est annoncé ici.
+La page n'a été vérifiée pour l'instant qu'avec un visage simulé. Aucun chiffre de fiabilité n'est donc annoncé ici.
 
 ## Lancer
 
@@ -23,18 +31,35 @@ Il faut une webcam et une connexion Internet (MediaPipe et son modèle sont tél
 python -m http.server 8000
 ```
 
-Puis ouvrir http://localhost:8000 dans Chrome.
+- Naviguer : http://localhost:8000
+- Enregistrer ses gestes : http://localhost:8000/enregistrer.html
 
-## Comment ça marche
+Ouvrir les fichiers par un double-clic ne marche pas, le navigateur bloque alors les scripts.
 
-1. MediaPipe Face Landmarker repère le visage, les iris et l'orientation de la tête.
-2. Ces repères deviennent 20 variables.
-3. Une régression ridge, ajustée sur les 9 points de calibration, les convertit en position sur l'écran.
-4. Le test compte les bonnes zones sur une grille 3 x 3 et mesure l'erreur en centimètres.
+## Les fichiers
+
+- `visage.js` : webcam et repères du visage, avec MediaPipe.
+- `gestes.js` : reconnaissance des gestes par seuils. Le modèle prendra sa place.
+- `index.html` : calibration et navigation.
+- `enregistrer.html` : enregistrement d'une séance d'environ cinq minutes, 10 fois chaque geste puis 2 min 30 de visage naturel.
+
+## Format d'un enregistrement
+
+Un fichier JSON d'environ 7 Mo. Chaque extrait a une étiquette (`gauche`, `droit`, `pause` ou `rien/...`) et une liste d'images `[temps en ms, valeurs]`. Les valeurs sont, dans l'ordre :
+
+1. les 52 expressions listées dans `expressions` ;
+2. 9 nombres de pose : l'axe avant de la tête, son axe latéral, puis sa position en cm ;
+3. les coordonnées x, y, z des points MediaPipe listés dans `points`.
+
+`null` remplace les valeurs quand le visage est perdu.
 
 ## Vie privée
 
-Les images de la webcam ne quittent pas le navigateur. La politique de sécurité de la page bloque aussi les statistiques d'usage que MediaPipe envoie à Google.
+Les images de la webcam ne quittent pas le navigateur, et la politique de sécurité des pages bloque les statistiques d'usage que MediaPipe envoie à Google. Un enregistrement ne contient ni image, ni son, ni nom, mais il décrit un visage : il ne doit pas être publié ni ajouté à ce dépôt. Chaque fichier porte un code qui permet de demander son effacement.
+
+## Inspirations
+
+[Project Gameface](https://github.com/google/project-gameface), la souris pilotée par le visage de Google (dépôt archivé).
 
 ## Licence
 

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://cdn.jsdelivr.net https://storage.googleapis.com; media-src blob: mediastream:; img-src data:; worker-src blob:">
+<title>Sakkad, enregistrer ses gestes</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+  .grand { font-size: clamp(56px, 10vw, 150px); }
+  #consigne { font-size: clamp(48px, 7vw, 110px); }
+  #seance.go #consigne { color: var(--orange); }
+  #detail { font-size: 20px; min-height: 5em; }
+  ul { padding-left: 1.2em; margin: 8px 0 12px; } li + li { margin-top: 8px; }
+  #accueil { gap: 12px; padding-top: 24px; padding-bottom: 24px; }
+  label { display: flex; gap: 14px; margin-top: 16px; font-weight: 600; cursor: pointer; }
+  input { flex: none; width: 24px; height: 24px; accent-color: var(--orange); }
+  button:disabled { background: var(--foret); color: var(--ecru); cursor: default; }
+</style>
+</head>
+<body>
+
+<main id="accueil" class="ecran">
+  <h2 class="grand">Donne cinq minutes</h2>
+  <div class="panneau" style="max-width:46rem">
+    <p>Sakkad aide à naviguer sans les mains. Pour ne plus confondre un rire avec un clic, son modèle a besoin de vrais visages.</p>
+    <p>Ce qui est enregistré :</p>
+    <ul>
+      <li>la position de points de ton visage et l'intensité de tes expressions, sous forme de nombres ;</li>
+      <li>ni image, ni vidéo, ni son, ni nom.</li>
+    </ul>
+    <p>Le fichier arrive sur ton ordinateur et n'est envoyé nulle part. Tu choisis ensuite de le transmettre ou non. Il porte un code qui permet de demander son effacement.</p>
+    <label><input type="checkbox" id="accord"> J'ai plus de 18 ans et j'accepte que le fichier, si je le transmets, serve à entraîner le modèle open source Sakkad.</label>
+    <div class="actions"><button id="activer" disabled>Commencer</button></div>
+    <p id="erreur" class="erreur" role="alert" hidden></p>
+  </div>
+</main>
+
+<main id="seance" class="ecran" hidden>
+  <div class="duo">
+    <video id="video" class="camera" muted playsinline></video>
+    <div>
+      <h2 id="consigne" role="status"></h2>
+      <p id="detail"></p>
+      <div class="barre"><div id="progres"></div></div>
+      <p id="compte" style="margin-top:12px"></p>
+    </div>
+  </div>
+</main>
+
+<main id="fin" class="ecran" hidden>
+  <h2 class="grand">Merci</h2>
+  <div class="panneau">
+    <p id="bilan"></p>
+    <p>Ton code : <strong id="code"></strong>. Garde-le si tu veux faire effacer ton enregistrement plus tard.</p>
+    <div class="actions"><a id="telecharger" class="bouton">Télécharger mon fichier</a></div>
+  </div>
+</main>
+
+<script type="module">
+import { demarrer, suivre } from "./visage.js";
+
+const REPETITIONS = 10;
+const DUREE_GESTE = 2000;
+const PERTE_MAX = 0.3; // part d'images sans visage au-delà de laquelle un exercice est refait
+
+const GESTES = {
+  gauche: ["Sourcils", "Lève les sourcils, puis relâche."],
+  droit: ["Bouche", "Ouvre la bouche environ une demi-seconde, puis referme."],
+  pause: ["Yeux", "Ferme les yeux une bonne seconde, puis rouvre."]
+};
+// Tout ce qui ne doit jamais déclencher un clic.
+const NATUREL = [
+  ["parler", "Raconte ta journée", "À voix haute, comme à un ami. Rien n'est enregistré du son.", 45000],
+  ["lire", "Lis à voix haute", "« Un grand chat orange dort au soleil. Oh, une souris ! Il ouvre un œil, bâille, s'étire, puis décide que la chasse attendra demain. » Recommence jusqu'au bout.", 25000],
+  ["rire", "Fais-toi rire", "Souris, ris, fais semblant d'être très surpris.", 20000],
+  ["bailler", "Bâille", "Bâille, tousse, gratte-toi le nez, bois une gorgée si tu veux.", 20000],
+  ["regarder", "Regarde partout", "Tourne la tête et les yeux dans tous les sens, comme si tu lisais une grande page. Cligne normalement.", 25000],
+  ["repos", "Ne fais rien", "Regarde l'écran, visage détendu.", 15000]
+];
+// Points MediaPipe gardés : sourcils, yeux, bouche, nez, menton, front, tempes.
+const POINTS = [70, 63, 105, 66, 107, 336, 296, 334, 293, 300, 33, 133, 159, 145, 362, 263, 386, 374, 61, 291, 13, 14, 0, 17, 78, 308, 1, 152, 10, 234, 454];
+
+const $ = id => document.getElementById(id);
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const arrondi = v => Math.round(v * 1e4) / 1e4;
+const melanger = v => { for (let i = v.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [v[i], v[j]] = [v[j], v[i]]; } return v; };
+const montrer = nom => { for (const e of ["accueil", "seance", "fin"]) $(e).hidden = e !== nom; };
+
+let images = null, coupee = false, noms = null;
+const code = [...crypto.getRandomValues(new Uint8Array(4))].map(o => o.toString(16).padStart(2, "0")).join("");
+
+$("accord").onchange = () => { $("activer").disabled = !$("accord").checked; };
+$("activer").onclick = async () => {
+  $("activer").disabled = $("accord").disabled = true; $("activer").textContent = "Chargement du modèle"; $("erreur").hidden = true;
+  try {
+    const detecteur = await demarrer($("video"), () => { coupee = true; });
+    suivre($("video"), detecteur, noter);
+    montrer("seance");
+    terminer(await seance());
+  } catch (e) {
+    $("video").srcObject?.getTracks().forEach(t => t.stop());
+    montrer("accueil");
+    $("erreur").textContent = e.message; $("erreur").hidden = false;
+    $("activer").disabled = false; $("activer").textContent = "Réessayer";
+    $("activer").onclick = () => location.reload();
+  }
+};
+
+// Une image : [t, 52 expressions, 9 nombres de pose (3 axes utiles et position), x y z des points]. null si visage perdu.
+function noter(l, t) {
+  if (!images) return;
+  if (!l) return images.push([Math.round(t), null]);
+  noms ??= Object.keys(l.formes);
+  const m = l.matrice;
+  images.push([Math.round(t), [
+    ...noms.map(n => l.formes[n]),
+    m[8], m[9], m[10], m[0], m[1], m[2], m[12], m[13], m[14],
+    ...POINTS.flatMap(i => [l.points[i].x, l.points[i].y, l.points[i].z])
+  ].map(arrondi)]);
+}
+
+// Montre l'exercice, l'enregistre, et le refait si le visage a été perdu trop longtemps.
+async function exercice(etiquette, titre, detail, preparation, duree) {
+  for (let essai = 0; essai < 4; essai++) {
+    $("consigne").textContent = titre; $("detail").textContent = detail;
+    await pause(preparation);
+    const barre = $("progres");
+    $("seance").classList.add("go");
+    barre.style.transition = `width ${duree}ms linear`; barre.style.width = "100%";
+    images = [];
+    await pause(duree);
+    const prises = images; images = null;
+    barre.style.transition = "none"; barre.style.width = 0;
+    $("seance").classList.remove("go");
+    if (coupee) throw new Error("La webcam a été coupée. Il faut recommencer l'enregistrement.");
+    const perdues = prises.filter(i => !i[1]).length;
+    if (prises.length >= duree / 200 && perdues <= prises.length * PERTE_MAX) return { etiquette, images: prises };
+    $("detail").textContent = "Je t'ai perdu, on refait celui-là.";
+    await pause(1500);
+  }
+  throw new Error("Je perds trop souvent ton visage. Ajoute de la lumière de face, puis réessaie.");
+}
+
+async function seance() {
+  const suite = melanger(Object.keys(GESTES).flatMap(g => Array(REPETITIONS).fill(g)));
+  const extraits = [], total = suite.length + NATUREL.length;
+  const compter = () => { $("compte").textContent = `${extraits.length + 1} / ${total}`; };
+  $("consigne").textContent = "Les gestes"; $("detail").textContent = "Le nom du geste s'affiche. Fais-le quand il devient orange, une seule fois.";
+  await pause(5000);
+  for (const g of suite) {
+    compter();
+    // Délai variable, pour que le modèle n'apprenne pas le rythme.
+    extraits.push(await exercice(g, ...GESTES[g], 900 + Math.random() * 600, DUREE_GESTE));
+  }
+  for (const [nom, titre, detail, duree] of NATUREL) {
+    compter();
+    extraits.push(await exercice("rien/" + nom, titre, detail, 3500, duree));
+  }
+  return extraits;
+}
+
+function terminer(extraits) {
+  const v = $("video");
+  const fichier = { version: 1, code, date: new Date().toISOString().slice(0, 10), format: [v.videoWidth, v.videoHeight], expressions: noms, points: POINTS, extraits };
+  v.srcObject.getTracks().forEach(t => t.stop());
+  $("telecharger").href = URL.createObjectURL(new Blob([JSON.stringify(fichier)], { type: "application/json" }));
+  $("telecharger").download = `sakkad-${code}.json`;
+  $("code").textContent = code;
+  $("bilan").textContent = `${extraits.length} extraits enregistrés.`;
+  montrer("fin");
+}
+</script>
+</body>
+</html>
